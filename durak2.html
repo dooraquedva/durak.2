@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Дурак онлайн (вайбкодинг)</title>
+    <style>
+        * { touch-action: manipulation; user-select: none; -webkit-tap-highlight-color: transparent; }
+        body {
+            background: #1a472a;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            margin: 0;
+            font-family: system-ui, 'Segoe UI', monospace;
+        }
+        #game {
+            background: #2e7d32;
+            border-radius: 40px;
+            padding: 15px;
+            box-shadow: 0 20px 35px rgba(0,0,0,0.4);
+            width: 98%;
+            max-width: 500px;
+        }
+        .hand, .table, .info {
+            background: #1b5e20;
+            border-radius: 28px;
+            margin: 12px 0;
+            padding: 12px;
+            box-shadow: inset 0 1px 4px #4caf50, 0 4px 8px black;
+        }
+        .hand { min-height: 130px; }
+        .table { min-height: 120px; background: #2e2e1e; display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+        .card {
+            background: white;
+            width: 70px;
+            height: 95px;
+            border-radius: 12px;
+            display: inline-flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            font-weight: bold;
+            font-size: 28px;
+            margin: 4px;
+            box-shadow: -2px 2px 5px rgba(0,0,0,0.3);
+            transition: 0.1s linear;
+            cursor: pointer;
+            touch-action: manipulation;
+        }
+        .card:active { transform: scale(0.96); }
+        .red { color: #c62828; }
+        .black { color: #1f1f1f; }
+        button {
+            background: #ffb74d;
+            border: none;
+            font-size: 1.4rem;
+            padding: 12px 20px;
+            border-radius: 60px;
+            font-weight: bold;
+            margin: 8px;
+            touch-action: manipulation;
+        }
+        .info { text-align: center; font-size: 1.2rem; color: gold; background: #0a2f1a; }
+        @media (max-width: 500px) { .card { width: 55px; height: 75px; font-size: 22px; } }
+    </style>
+</head>
+<body>
+<div id="game">
+    <div class="info" id="statusText">⚡ Ходишь ты! Нажми на карту</div>
+    <div class="table" id="tableZone">🃟 Стол пуст</div>
+    <div class="hand" id="handZone">🃟 Твои карты</div>
+    <div style="display: flex; gap: 10px; justify-content: center;">
+        <button id="passBtn">🤚 Пас</button>
+        <button id="resetBtn">🔄 Сдаться / Новая</button>
+    </div>
+    <div class="info" id="debugInfo">📱 Вайбкодинг версия</div>
+</div>
+
+<script>
+    // ---------- ВСЯ ЛОГИКА ДУРАКА (упрощённая, но играбельная) ----------
+    let deck = [];
+    let playerHand = [];
+    let botHand = [];
+    let tableCards = [];      // [{ card, isAttack: true }]
+    let trumpSuit = '♥';
+    let turn = 'player';      // 'player' или 'bot'
+    let attackPending = true; // true = сейчас атака, false = защита
+    let lastAttackCard = null;
+    
+    const suits = ['♥', '♦', '♣', '♠'];
+    const values = ['6','7','8','9','10','В','Д','К','Т'];
+    
+    // helpers
+    function getCardColor(suit) {
+        return (suit === '♥' || suit === '♦') ? 'red' : 'black';
+    }
+    
+    function cardValueRank(card) {
+        const idx = values.indexOf(card.value);
+        return idx !== -1 ? idx : 0;
+    }
+    
+    function isHigherBeat(attackCard, defendCard, trump) {
+        if(defendCard.suit === attackCard.suit) {
+            return cardValueRank(defendCard) > cardValueRank(attackCard);
+        }
+        if(defendCard.suit === trump) {
+            return true;
+        }
+        return false;
+    }
+    
+    function initDeck() {
+        let d = [];
+        for(let s of suits) {
+            for(let v of values) {
+                d.push({ suit: s, value: v });
+            }
+        }
+        // тасуем
+        for(let i=d.length-1; i>0; i--) {
+            let j = Math.floor(Math.random()*(i+1));
+            [d[i], d[j]] = [d[j], d[i]];
+        }
+        return d;
+    }
+    
+    function getTrump(deckArr) {
+        for(let i=0; i<deckArr.length; i++) {
+            if(deckArr[i].suit === '♥' || deckArr[i].suit === '♦' || deckArr[i].suit === '♣' || deckArr[i].suit === '♠') {
+                return deckArr[i].suit;
+            }
+        }
+        return '♠';
+    }
+    
+    function dealCards(deckArr, trump, playerCnt=6, botCnt=6) {
+        let p = [], b = [];
+        for(let i=0; i<playerCnt; i++) if(deckArr.length) p.push(deckArr.shift());
+        for(let i=0; i<botCnt; i++) if(deckArr.length) b.push(deckArr.shift());
+        return { playerHand: p, botHand: b, remainingDeck: deckArr };
+    }
+    
+    function refreshUI() {
+        // рисуем руку игрока
+        const handDiv = document.getElementById('handZone');
+        if(playerHand.length === 0) {
+            handDiv.innerHTML = '🃟 Нет карт. Жми "Новая"';
+        } else {
+            let html = '';
+            for(let i=0; i<playerHand.length; i++) {
+                let c = playerHand[i];
+                let colorClass = getCardColor(c.suit) === 'red' ? 'red' : 'black';
+                let suitSym = c.suit;
+                html += `<div class="card ${colorClass}" data-card-index="${i}">
+                            ${c.value}<br>${suitSym}
+                         </div>`;
+            }
+            handDiv.innerHTML = html;
+            // навешиваем обработчики
+            document.querySelectorAll('#handZone .card').forEach(el => {
+                el.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    let idx = el.getAttribute('data-card-index');
+                    if(idx !== null && turn === 'player') {
+                        onPlayerSelectCard(parseInt(idx));
+                    } else {
+                        document.getElementById('statusText').innerText = '❌ Сейчас не твой ход!';
+                    }
+                });
+            });
+        }
+        
+        // отрисовываем стол
+        const tableDiv = document.getElementById('tableZone');
+        if(tableCards.length === 0) {
+            tableDiv.innerHTML = '🃟 Стол пуст. Твой ход — клади карту.';
+        } else {
+            let html = '';
+            for(let i=0; i<tableCards.length; i++) {
+                let entry = tableCards[i];
+                let c = entry.card;
+                let colorClass = getCardColor(c.suit) === 'red' ? 'red' : 'black';
+                let roleText = entry.isAttack ? '⚔️' : '🛡️';
+                html += `<div class="card ${colorClass}" style="background:#fff3e0;">
+                            ${c.value}${c.suit}<br>${roleText}
+                         </div>`;
+            }
+            tableDiv.innerHTML = html;
+        }
+        
+        const statusDiv = document.getElementById('statusText');
+        if(turn === 'player') statusDiv.innerText = '🎲 ТВОЯ АТАКА / Защита. Выбери карту';
+        else statusDiv.innerText = '🤖 Бот думает...';
+        
+        document.getElementById('debugInfo').innerHTML = `🃟 Козырь: ${trumpSuit} | Карт в колоде: ${deck.length} | Твоих: ${playerHand.length} | Бот: ${botHand.length}`;
+    }
+    
+    // ========= ИГРОВАЯ ЛОГИКА ==========
+    function onPlayerSelectCard(index) {
+        if(turn !== 'player') return;
+        if(index >= playerHand.length) return;
+        const selectedCard = playerHand[index];
+        
+        // Случай 1: стол пуст -> начинаем атаку
+        if(tableCards.length === 0) {
+            // кладём карту атаки
+            playerHand.splice(index,1);
+            tableCards.push({ card: selectedCard, isAttack: true });
+            attackPending = false;  // теперь бот будет защищаться
+            turn = 'bot';
+            refreshUI();
+            setTimeout(() => botTurn(), 200);
+            return;
+        }
+        
+        // Случай 2: на столе уже есть карты и сейчас атака продолжается (можем подкинуть)
+        let lastEntry = tableCards[tableCards.length-1];
+        if(lastEntry.isAttack === true && attackPending === false) {
+            // Пытаемся подкинуть карту того же достоинства, что любая карта на столе (атака или защита)
+            let canThrow = false;
+            for(let entry of tableCards) {
+                if(entry.card.value === selectedCard.value) {
+                    canThrow = true;
+                    break;
+                }
+            }
+            if(canThrow) {
+                playerHand.splice(index,1);
+                tableCards.push({ card: selectedCard, isAttack: true });
+                refreshUI();
+                turn = 'bot';
+                setTimeout(() => botTurn(), 250);
+                return;
+            } else {
+                document.getElementById('statusText').innerText = '❌ Нельзя подкинуть — нет такого номинала на столе!';
+                refreshUI();
+                return;
+            }
+        }
+        
+        // Случай 3: сейчас нужно отбиваться (последняя карта на столе - атака, не защищена)
+        let needDefend = false;
+        if(tableCards.length > 0 && tableCards[tableCards.length-1].isAttack === true) {
+            needDefend = true;
+        }
+        if(needDefend) {
+            let attackCardOnTable = tableCards[tableCards.length-1].card;
+            if(isHigherBeat(attackCardOnTable, selectedCard, trumpSuit)) {
+                // успешная защита
+                playerHand.splice(index,1);
+                tableCards.push({ card: selectedCard, isAttack: false });
+                // проверяем, все ли карты биты -> переходим к сбросу
+                let allDefended = true;
+                for(let e of tableCards) {
+                    if(e.isAttack === true) allDefended = false;
+                }
+                if(allDefended) {
+                    clearTableAndDraw();
+                } else {
+                    turn = 'player'; // снова атакует игрок или подкидывает
+                    attackPending = false;
+                    refreshUI();
+                }
+                return;
+            } else {
+                document.getElementById('statusText').innerText = '❌ Не можешь побить! Ходи другой картой или пас.';
+                refreshUI();
+                return;
+            }
+        }
+        
+        document.getElementById('statusText').innerText = '🤔 Сейчас нельзя сходить так. Попробуй пас.';
+        refreshUI();
+    }
+    
+    function clearTableAndDraw() {
+        // сбросить все карты со стола (в отбой)
+        tableCards = [];
+        // добить из колоды до 6 карт каждому, если есть колода
+        while(playerHand.length < 6 && deck.length > 0) playerHand.push(deck.shift());
+        while(botHand.length < 6 && deck.length > 0) botHand.push(deck.shift());
+        
+        // проверка окончания игры
+        if(playerHand.length === 0) {
+            document.getElementById('statusText').innerText = '🎉 ТЫ ВЫИГРАЛ! СЫГРАЙ ЕЩЁ!';
+            turn = 'none';
+            refreshUI();
+            return;
+        }
+        if(botHand.length === 0) {
+            document.getElementById('statusText').innerText = '💀 Бот выиграл... Нажми "Сдаться" для новой';
+            turn = 'none';
+            refreshUI();
+            return;
+        }
+        
+        turn = 'player';
+        attackPending = true;
+        refreshUI();
+    }
+    
+    function botTurn() {
+        if(turn !== 'bot') return;
+        if(tableCards.length === 0) {
+            // бот атакует
+            if(botHand.length === 0) { clearTableAndDraw(); return; }
+            let randomIndex = Math.floor(Math.random() * botHand.length);
+            let card = botHand[randomIndex];
+            botHand.splice(randomIndex,1);
+            tableCards.push({ card: card, isAttack: true });
+            turn = 'player';
+            refreshUI();
+            return;
+        }
+        
+        // Если есть незащищенная атака - бот пытается защититься
+        let lastAttackIdx = -1;
+        for(let i=tableCards.length-1; i>=0; i--) {
+            if(tableCards[i].isAttack === true) { lastAttackIdx = i; break; }
+        }
+        if(lastAttackIdx !== -1) {
+            let attackCard = tableCards[lastAttackIdx].card;
+            let canBeat = null;
+            for(let i=0; i<botHand.length; i++) {
+                if(isHigherBeat(attackCard, botHand[i], trumpSuit)) {
+                    canBeat = botHand[i];
+                    botHand.splice(i,1);
+                    break;
+                }
+            }
+            if(canBeat) {
+                tableCards.push({ card: canBeat, isAttack: false });
+                // проверим, все ли побиты
+                let allDef = true;
+                for(let e of tableCards) if(e.isAttack === true) allDef = false;
+                if(allDef) {
+                    clearTableAndDraw();
+                } else {
+                    turn = 'player';
+                    refreshUI();
+                }
+                return;
+            } else {
+                // бот пасует -> забирает карты
+                for(let e of tableCards) botHand.push(e.card);
+                tableCards = [];
+                while(botHand.length < 6 && deck.length>0) botHand.push(deck.shift());
+                while(playerHand.length < 6 && deck.length>0) playerHand.push(deck.shift());
+                turn = 'player';
+                attackPending = true;
+                refreshUI();
+                if(playerHand.length===0 || botHand.length===0) checkEnd();
+                return;
+            }
+        } else {
+            turn = 'player';
+            refreshUI();
+        }
+    }
+    
+    function checkEnd() {
+        if(playerHand.length===0) alert('Ты победил!');
+        if(botHand.length===0) alert('Бот выиграл...');
+    }
+    
+    function resetGame() {
+        deck = initDeck();
+        trumpSuit = getTrump(deck);
+        let dealt = dealCards(deck, trumpSuit, 6, 6);
+        playerHand = dealt.playerHand;
+        botHand = dealt.botHand;
+        deck = dealt.remainingDeck;
+        tableCards = [];
+        turn = 'player';
+        attackPending = true;
+        refreshUI();
+    }
+    
+    document.getElementById('passBtn').addEventListener('click', () => {
+        if(turn === 'player' && tableCards.length > 0) {
+            // взять всё
+            for(let e of tableCards) playerHand.push(e.card);
+            tableCards = [];
+            while(playerHand.length < 6 && deck.length>0) playerHand.push(deck.shift());
+            while(botHand.length < 6 && deck.length>0) botHand.push(deck.shift());
+            turn = 'bot';
+            attackPending = true;
+            refreshUI();
+            setTimeout(() => botTurn(), 200);
+        } else {
+            document.getElementById('statusText').innerText = 'Нельзя пасовать сейчас';
+        }
+    });
+    
+    document.getElementById('resetBtn').addEventListener('click', () => { resetGame(); });
+    
+    resetGame();
+</script>
+</body>
+</html>
